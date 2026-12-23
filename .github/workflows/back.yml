@@ -1,0 +1,43 @@
+# 「戻して」と書かれた札の、1 つ前の版に戻す。待たない。
+name: 前の版に戻す
+run-name: "前の版に戻す（札 #${{ inputs.ticket }}）"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ticket:
+        description: 「戻して」と書いた札の番号
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  back:
+    name: 戻す
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: release
+    concurrency:
+      group: live
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node bin/back.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TICKET: ${{ inputs.ticket }}
+          LIVE_KEY: ${{ secrets.LIVE_KEY }}
+          PUBLIC_KEY: ${{ secrets.PUBLIC_KEY }}
+      - name: 失敗したことを札に書く
+        if: ${{ failure() }}
+        run: gh issue comment "$TICKET" --repo "$GITHUB_REPOSITORY" --body "@HachiMitsuki 途中で失敗して止まりました。どこまで進んだかは、ここで分かります。$RUN_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET: ${{ inputs.ticket }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

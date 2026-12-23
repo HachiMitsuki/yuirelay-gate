@@ -1,0 +1,33 @@
+# 持ち主が札に書いた言葉（止めて・出して・再開・戻して）と、札を閉じたことを受け取る。
+name: 持ち主の言葉
+run-name: "持ち主の言葉（札 #${{ github.event.issue.number }}）"
+
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  owner:
+    name: 言葉を読む
+    # 公開のリポジトリなので、だれでも書き込める。持ち主の番号（名前と違って変えられない）だけを通す。
+    if: github.event.sender.id == 90622998
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: owner
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node bin/owner.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

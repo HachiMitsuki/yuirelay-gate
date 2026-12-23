@@ -1,0 +1,50 @@
+import { direct, event, number, stopAll, currentForBack } from '../lib/github.mjs';
+import { ownerWord } from '../lib/words.mjs';
+import { botId, hasLabel, parseTicket } from '../lib/ticket.mjs';
+
+export async function main({ api, cfg, env, payload = event(env) }) {
+  const { sender, issue, action, comment } = payload;
+  if (sender?.id !== cfg.owner.id || issue?.pull_request || issue?.user?.id !== botId) return;
+  const stop = hasLabel(issue, '全部停止');
+  if (!stop && !hasLabel(issue, '公開の札')) return;
+  const id = number(issue.number);
+  const waiting = hasLabel(issue, '公開待ち');
+  let word;
+  if (action === 'closed') {
+    if (!stop && !waiting) return;
+    word = stop ? 'resume' : 'stop';
+  } else if (action === 'created' && comment?.user?.id === cfg.owner.id) {
+    word = ownerWord(comment.body);
+  } else return;
+  switch (word) {
+    case 'stop':
+      await stopAll(api);
+      if (action === 'closed') await api.edit(id, { labels: ['公開の札'] });
+      return;
+    case 'resume':
+      for (const row of await api.issues('全部停止')) {
+        await api.edit(row.number, { state: 'closed' });
+        await api.comment(row.number, '再開しました。');
+      }
+      if (action === 'closed') await api.comment(id, '再開しました。');
+      return;
+    case 'go':
+      if ((await api.issues('全部停止')).length) return api.comment(id, 'いまは全部止まっています。先に「再開」と書いてください。');
+      if (issue.state !== 'open' || !waiting) return api.comment(id, 'この札はもう閉じています。');
+      parseTicket(issue);
+      return api.dispatch(id, 'now');
+    case 'back': {
+      if (!hasLabel(issue, '公開済み') || hasLabel(issue, '戻した')) {
+        return api.comment(id, 'この札からは戻せません（まだ出ていないか、もう戻した版です）。');
+      }
+      const ticket = parseTicket(issue);
+      if (ticket.kind === 'release') return api.comment(id, '配った版は、自動では戻せません。');
+      if (!await currentForBack(api, cfg, id, ticket.sha)) return;
+      await stopAll(api);
+      return api.dispatch(id, 'back');
+    }
+    default:
+      return api.comment(id, '使える言葉は「止めて」「出して」「再開」「戻して」です。');
+  }
+}
+direct(import.meta.url, main);

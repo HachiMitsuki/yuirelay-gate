@@ -1,0 +1,90 @@
+# 30 分待って、止められていなければ本番に出す。本番に出す鍵を使うのは、ここの release と back.yml だけ。
+# 呼べるのは、このリポジトリに書ける人（＝持ち主）と、出す係自身だけ。呼ばれ方は信じず、札の中身を bin/release.mjs が全部見直す。
+name: 公開
+run-name: "公開（札 #${{ inputs.ticket }}・${{ inputs.mode }}）"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ticket:
+        description: 札の番号
+        required: true
+        type: string
+      mode:
+        description: wait＝30 分待って出す／night＝朝まで 30 分おきに待つ／now＝「出して」と書かれた
+        required: true
+        type: choice
+        options: [wait, night, now]
+
+permissions: {}
+
+jobs:
+  # 待つのは GitHub の「環境」の待ち時間（30 分）。機械を動かさずに待つので、時間も枠も使わない。
+  # 環境の設定が消えて待たずに通っても、bin/release.mjs が時計を見て「まだ待ち時間です」と断る。
+  wait:
+    name: 30 分待つ
+    if: inputs.mode != 'now'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: wait-30
+    steps:
+      - run: echo "30 分たちました"
+
+  morning:
+    name: 朝になったか見る
+    needs: wait
+    if: inputs.mode == 'night'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node bin/morning.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TICKET: ${{ inputs.ticket }}
+      - name: 失敗したことを札に書く
+        if: ${{ failure() }}
+        run: gh issue comment "$TICKET" --repo "$GITHUB_REPOSITORY" --body "@HachiMitsuki 途中で失敗して止まりました。どこまで進んだかは、ここで分かります。$RUN_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET: ${{ inputs.ticket }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  release:
+    name: 本番に出す
+    needs: wait
+    if: ${{ !cancelled() && ((inputs.mode == 'wait' && needs.wait.result == 'success') || (inputs.mode == 'now' && needs.wait.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: release
+    # 出す・戻すは、いつも 1 つずつ。
+    concurrency:
+      group: live
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node bin/release.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TICKET: ${{ inputs.ticket }}
+          LIVE_KEY: ${{ secrets.LIVE_KEY }}
+          PUBLIC_KEY: ${{ secrets.PUBLIC_KEY }}
+      - name: 失敗したことを札に書く
+        if: ${{ failure() }}
+        run: gh issue comment "$TICKET" --repo "$GITHUB_REPOSITORY" --body "@HachiMitsuki 途中で失敗して止まりました。どこまで進んだかは、ここで分かります。$RUN_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICKET: ${{ inputs.ticket }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

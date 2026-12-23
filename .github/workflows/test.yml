@@ -1,0 +1,20 @@
+# 出す係そのもののテスト。出す係を直す PR（AI は写しから出す）が来たときと、main に入ったときに回す。
+name: 出す係のテスト
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node --test test/*.test.mjs

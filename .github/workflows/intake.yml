@@ -1,0 +1,138 @@
+# 札（Issue）が立ったら、候補を検査して、持ち主に知らせる。
+# ここには本番に出す鍵が無い。候補のプログラムを動かすのは build と tests だけで、その 2 つには何の権限も渡さない。
+name: 受け付け
+run-name: "受け付け（札 #${{ github.event.issue.number }}）"
+
+on:
+  issues:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  intake:
+    name: 札を確かめる
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      ok: ${{ steps.run.outputs.ok }}
+      kind: ${{ steps.run.outputs.kind }}
+      sha: ${{ steps.run.outputs.sha }}
+      base: ${{ steps.run.outputs.base }}
+      request: ${{ steps.run.outputs.request }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: run
+        run: node bin/intake.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # 候補を動かさずに、git で読むだけの検査。赤・注意・不合格はここで決まる。
+  inspect:
+    name: 読むだけの検査
+    needs: intake
+    if: needs.intake.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.run.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: run
+        run: node bin/inspect.mjs
+        env:
+          KIND: ${{ needs.intake.outputs.kind }}
+          SHA: ${{ needs.intake.outputs.sha }}
+          BASE: ${{ needs.intake.outputs.base }}
+
+  # ここから 2 つは候補のプログラムを動かす。だから権限は空・保存物（キャッシュ）は使わない・結果は「通ったか」だけ使う。
+  # テストは候補の中にあり AI が直せるので、「壊れていないか」を見る物で、守りには数えない。
+  build:
+    name: 組み立て（Cloudflare と同じ Linux）
+    needs: intake
+    if: needs.intake.outputs.ok == 'true' && needs.intake.outputs.kind == 'next'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: {}
+    steps:
+      - name: 候補を取り出す
+        env:
+          SHA: ${{ needs.intake.outputs.sha }}
+        run: |
+          git init --quiet candidate
+          git -C candidate fetch --quiet --depth 1 https://github.com/HachiMitsuki/xandurbolte-app "$SHA"
+          git -C candidate checkout --quiet FETCH_HEAD
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: candidate
+      - run: npm run build
+        working-directory: candidate
+
+  tests:
+    name: テスト（ふだんと同じ Windows）
+    needs: intake
+    if: needs.intake.outputs.ok == 'true' && needs.intake.outputs.kind == 'next'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions: {}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: 候補を取り出す
+        env:
+          SHA: ${{ needs.intake.outputs.sha }}
+        run: |
+          git init --quiet candidate
+          git -C candidate fetch --quiet --depth 1 https://github.com/HachiMitsuki/xandurbolte-app $env:SHA
+          git -C candidate checkout --quiet FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: candidate
+      - run: npm test
+        working-directory: candidate
+
+  notify:
+    name: 持ち主に知らせる
+    needs: [intake, inspect, build, tests]
+    if: ${{ !cancelled() && needs.intake.outputs.ok == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 1 つずつ通す。追い越された古い候補と、1 日の上限を超えた候補は、ここで bin/notify.mjs が断る。
+    concurrency:
+      group: notify
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node bin/notify.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KIND: ${{ needs.intake.outputs.kind }}
+          SHA: ${{ needs.intake.outputs.sha }}
+          BASE: ${{ needs.intake.outputs.base }}
+          REQUEST: ${{ needs.intake.outputs.request }}
+          # 配る版（release）は、もう本番に出ている物をそのまま配るので、組み立てとテストをしない。
+          BUILD_RESULT: ${{ (needs.build.result == 'success' && needs.tests.result == 'success') && 'success' || (needs.intake.outputs.kind == 'release' && 'skipped' || 'failure') }}
+          INSPECT_RESULT: ${{ needs.inspect.outputs.result }}

@@ -1,0 +1,30 @@
+{
+  "owner": {
+    "login": "HachiMitsuki",
+    "id": 90622998
+  },
+  "ai": {
+    "login": "HachiMitsuki-ai",
+    "id": 372716626
+  },
+  "gateRepo": "HachiMitsuki/yuirelay-gate",
+  "publicRepo": "HachiMitsuki/xandurbolte-app",
+  "liveRepo": "Xandurbolte/xandurbolte-app",
+  "devRepo": "HachiMitsuki/xandurbolte",
+  "waitMinutes": 30,
+  "openFromHour": 8,
+  "maxTicketsPerDay": 10,
+  "cloudflare": {
+    "appId": 85455,
+    "checks": [
+      "Cloudflare Pages: yuirelay",
+      "Cloudflare Pages: xandurbolte-app"
+    ],
+    "timeoutMinutes": 12
+  },
+  "sites": [
+    "https://yuirelay.pages.dev",
+    "https://xandurbolte-app.pages.dev"
+  ],
+  "updaterPublicKey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM3Njg5OEE4NEM1Q0VGMjkKUldRcDcxeE1xSmhveHdxaE53VzZNM0JxQ0R5WU5UZTd3UHpWeEZoMGJMVEt5SkxZc0RUNXVpSloK"
+}
