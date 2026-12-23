@@ -10,6 +10,7 @@ import { renderTicket, parseTicket, morningMarker, botId } from '../lib/ticket.m
 import { decideRelease, noticeTime } from '../lib/decide.mjs';
 
 const cfg = JSON.parse(readFileSync(new URL('../config.json', import.meta.url)));
+cfg.openFromHour = 8; // 夜の決まりのテスト。本物の設定を一時的に変えていても、8 時で確かめる
 const at = value => Date.parse('2026-12-22T' + value + '+09:00');
 test('持ち主の言葉', () => {
   for (const text of ['とめてから出して', '停止', 'ＳｔＯｐ', 'ｽﾄｯﾌﾟ', '今は止める']) assert.equal(ownerWord(text), 'stop');
