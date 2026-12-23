@@ -12,7 +12,7 @@
   "liveRepo": "Xandurbolte/xandurbolte-app",
   "devRepo": "HachiMitsuki/xandurbolte",
   "waitMinutes": 30,
-  "openFromHour": 8,
+  "openFromHour": 0,
   "maxTicketsPerDay": 10,
   "cloudflare": {
     "appId": 85455,
