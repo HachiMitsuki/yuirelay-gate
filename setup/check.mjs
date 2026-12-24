@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { config } from '../lib/github.mjs';
 import { run, head, reasonLine } from '../lib/git.mjs';
 import { isId } from '../lib/rules.mjs';
-import { environments, mainOnly, isDeploy, onlyGate, onlyGateKey } from './setup.mjs';
+import { environments, mainOnly, isDeploy, onlyGate, onlyGateKey, gateRules } from './setup.mjs';
 
 export async function main({ cfg = config, runner = run, fetch = globalThis.fetch, log = console.log } = {}) {
   let failed = false;
@@ -62,10 +62,12 @@ export async function main({ cfg = config, runner = run, fetch = globalThis.fetc
       const rule = await read(path + '/' + row.id);
       const refs = rule?.conditions?.ref_name;
       const exclusive = name === onlyGate.name;
+      const { needsRepo, resolve } = gateRules(exclusive ? rule?.rules : undefined);
+      const rules = resolve(needsRepo ? await read('repos/' + repo) : undefined);
       show(label + ' が有効', rule && rule.enforcement === 'active' && rule.target === 'branch'
         && refs?.include?.includes(head('next')) === true && refs.exclude?.length === 0
         && refs.include.includes(head('release')) && (!exclusive || (refs.include.length === 2
-          && rule.rules?.some(r => r.type === 'update' && r.parameters?.update_allows_fetch_and_merge === false) === true)));
+          && rules?.some(r => r.type === 'update' && r.parameters?.update_allows_fetch_and_merge === false) === true)));
       const actors = rule?.bypass_actors;
       show(label + ' の例外', Array.isArray(actors) ? (exclusive ? actors.length === 1 && isDeploy(actors[0])
         : repo === cfg.liveRepo ? actors.length === 0 : actors.some(isDeploy)

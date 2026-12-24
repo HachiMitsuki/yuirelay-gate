@@ -135,6 +135,76 @@ function ready(f) {
   f.responses[targets[1] + '/rulesets/9'].bypass_actors.push(bypass);
 }
 
+function existingGate(t, changes) {
+  const f = fixture(t);
+  ready(f);
+  for (const path of targets) {
+    const url = path + '/rulesets';
+    f.responses[url] ??= [];
+    f.responses[url].push({ name: onlyGate.name, id: 2 });
+    f.responses[url + '/2'] = path === targets[1] ? { ...onlyGate, ...changes } : onlyGate;
+  }
+  return f;
+}
+
+const update = value => ({ type: 'update', parameters: { update_allows_fetch_and_merge: value } });
+const missing = [{ type: 'update' }, { type: 'update', parameters: {} }, { type: 'update', parameters: null }];
+const cases = [
+  [update(false), { fork: false }, true, 0],
+  [update(false), { fork: true }, true, 0],
+  [update(true), { fork: false }, false, 0],
+  [update(null), { fork: false }, false, 0],
+  [update(0), { fork: false }, false, 0],
+  ...missing.flatMap(rule => [
+    [rule, { fork: false }, true, 1],
+    [rule, { fork: true }, false, 1],
+    [rule, {}, false, 1],
+    [rule, null, false, 1],
+  ]),
+];
+
+for (const [rule, repo, ok, reads] of cases) {
+  test(`点検と再開 ${JSON.stringify(rule)} / ${JSON.stringify(repo)}`, async t => {
+    const f = existingGate(t, { rules: [rule] });
+    const path = targets[1];
+    let count = 0, retries = 0;
+    function runner(cmd, args, opts) {
+      if (args[1] === path) {
+        count++;
+        if (!repo) throw Error();
+      }
+      return f.runner(cmd, args, opts);
+    }
+    f.responses[path] = repo;
+    const fetch = async () => { retries++; throw Error(); };
+    await check({ ...f, runner, fetch });
+    const label = cfg.publicRepo + ' only-gate-updates が有効　';
+    assert.ok(f.output.includes(label + (ok ? 'OK' : 'NG')));
+    assert.equal(count, reads);
+    assert.equal(retries, repo ? 0 : 1);
+    count = 0;
+    const resume = () => main({ ...f, runner, args: close });
+    if (ok) resume();
+    else assert.throws(resume);
+    assert.equal(count, reads);
+    assert.ok(!f.calls.some(call => call[2] === targets[0]));
+    assert.deepEqual(f.steps, []);
+  });
+}
+
+test('写しでなくても再開時にほかの違いは許さない', t => {
+  for (const changes of [
+    { rules: [missing[0], { type: 'non_fast_forward' }] },
+    { rules: [{ type: 'update', parameters: { extra: true } }] },
+    { rules: [missing[0]], bypass_actors: [] },
+  ]) {
+    const f = existingGate(t, changes);
+    f.responses[targets[1]] = { fork: false };
+    assert.throws(() => main({ ...f, args: close }), /決まりが違います/);
+    assert.deepEqual(f.steps, []);
+  }
+});
+
 test('両方の枝と例外・再開', t => {
   const f = fixture(t);
   const [live, pub] = targets.map(path => path + '/rulesets');
