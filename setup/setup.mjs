@@ -161,6 +161,23 @@ function allowDeploy({ api, ruleset }, repo) {
   api(`repos/${repo}/rulesets/${rule.id}`, 'PUT', { name, target, enforcement, conditions, rules, bypass_actors: [...bypass_actors, bypass] });
 }
 
+// 写しでないリポジトリには取り込む元が無く、GitHub はこの項目を返さない（2026-12-24 に実物で確認）。
+// 写しで項目が無いときは、許しているのか分からないので補わない。返ってきた値も変えない。
+export function gateRules(rules) {
+  const missing = r => r?.type === 'update' && r.parameters?.update_allows_fetch_and_merge === undefined;
+  const needsRepo = Array.isArray(rules) && rules.some(missing);
+  function resolve(repo) {
+    if (!needsRepo || repo?.fork !== false) return rules;
+    return rules.map(r => {
+      if (!missing(r)) return r;
+      const params = r.parameters ?? {};
+      if (typeof params !== 'object' || Array.isArray(params)) return r;
+      return { ...r, parameters: { ...params, update_allows_fetch_and_merge: false } };
+    });
+  }
+  return { needsRepo, resolve };
+}
+
 function closeRoad({ api, ruleset }, cfg) {
   const protect = ruleset(cfg.publicRepo, 'protect-release-next');
   if (protect?.enforcement !== 'active' || !protect.bypass_actors?.some(isDeploy)) {
@@ -172,8 +189,11 @@ function closeRoad({ api, ruleset }, cfg) {
       api(`repos/${repo}/rulesets`, 'POST', onlyGate);
       continue;
     }
+    const { needsRepo, resolve } = gateRules(existing.rules);
+    const rules = resolve(needsRepo ? api('repos/' + repo) : undefined);
     for (const [key, value] of Object.entries(onlyGate)) {
-      if (!isDeepStrictEqual(existing[key], value)) throw Error(`${repo} の決まりが違います`);
+      const actual = key === 'rules' ? rules : existing[key];
+      if (!isDeepStrictEqual(actual, value)) throw Error(`${repo} の決まりが違います`);
     }
   }
 }
