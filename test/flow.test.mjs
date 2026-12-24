@@ -19,6 +19,7 @@ const root = fileURLToPath(new URL('./', import.meta.url));
 const marker = 'NEVER_SHOW_ON_TICKET';
 const next = head('next'), dist = head('release');
 const day = Date.parse('2026-12-22T09:00:00Z');
+const night = Date.parse('2026-12-22T16:00:00Z'); // 日本時間の 1:00
 const bot = { id: botId };
 
 function commit(repo, version, parent, db = false) {
@@ -100,9 +101,9 @@ function fakePages(version) {
   };
 }
 
-async function setup(t, db = false) {
+async function setup(t, db = false, start = day) {
   const r = repos(t, db);
-  let time = day;
+  let time = start;
   const issues = [], comments = [], actions = [];
   const date = () => new Date(time).toISOString();
   function create(fields, user = bot) {
@@ -172,6 +173,37 @@ test('直前に持ち主が止めた札は動かない', async t => {
   api.comments = () => ++calls === 1 ? [] : [{ body: '止めて', user: cfg.owner, created_at: new Date(day).toISOString() }];
   await release(deps);
   assert.equal(calls, 2);
+  assert.deepEqual(pushes, []);
+  assert.equal(live.resolve(next), base);
+});
+test('夜の札は 30 分たっても出ず、AI 用アカウントの「出して」でも出ず、持ち主の「出して」ですぐ出る', async t => {
+  const { deps, api, ticket, base, sha, pub, live, actions, pushes } = await setup(t, false, night);
+  const say = async (user, body) => {
+    api.comment(ticket.number, body, user);
+    await owner({ ...deps, payload: { sender: user, issue: ticket, action: 'created', comment: api.comments(ticket.number).at(-1) } });
+  };
+  // 夜は、呼び出しの付かない札が立ち、朝まで待つ形で回る。
+  assert.deepEqual(actions, [[ticket.number, 'night']]);
+  assert.ok(!ticket.body.includes('@') && !ticket.assignees?.length);
+  await release(deps);
+  await say({ id: cfg.ai.id || 9 }, '出して'); // 開発用の設定では番号が空なので、別人の番号で試す
+  await release(deps);
+  assert.equal(actions.length, 1);
+  assert.deepEqual(pushes, []);
+  assert.equal(live.resolve(next), base);
+  await say(cfg.owner, '出して');
+  assert.deepEqual(actions.at(-1), [ticket.number, 'now']);
+  await release(deps);
+  for (const repo of [pub, live]) assert.equal(repo.resolve(next), sha);
+  assert.ok(hasLabel(ticket, '公開済み'));
+});
+test('夜も、持ち主が「止めて」と書けば「出して」があっても出ない', async t => {
+  const { deps, api, ticket, base, live, pushes } = await setup(t, false, night);
+  api.comment(ticket.number, '出して', cfg.owner);
+  api.comment(ticket.number, '止めて', cfg.owner);
+  await owner({ ...deps, payload: { sender: cfg.owner, issue: ticket, action: 'created', comment: api.comments(ticket.number).at(-1) } });
+  assert.equal(api.issues('全部停止').length, 1);
+  await release(deps);
   assert.deepEqual(pushes, []);
   assert.equal(live.resolve(next), base);
 });

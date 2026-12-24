@@ -126,6 +126,27 @@ for (const [name, change, action] of [
   ['壊れた日付', { issue: { ...issue, created_at: '2026-02-30T00:00:00Z' } }, 'no'],
   ['コメントの日付不明', { comments: [{ ...comment('出して'), created_at: 'bad' }] }, 'no'],
 ]) test('公開判定 ' + name, () => assert.equal(decideRelease({ ...normal, ...change }).action, action));
+// 夜（0〜8 時）でも、持ち主が自分で「出して」と書いたときだけは朝を待たない。30 分待ちだけでは夜に出ない。
+const aiId = cfg.ai.id || 9; // 開発用の設定では番号が空なので、別人の番号で試す
+const midnight = at('01:00') + 86400000;
+const sleeping = { ...normal, ticket: { ...ticket, night: true }, now: midnight, noticeAt: null };
+const atNight = (body, id) => comment(body, id, midnight - 60000);
+for (const [name, change, action] of [
+  ['持ち主の出して', { comments: [atNight('出して')] }, 'go'],
+  ['昼に立てた札でも持ち主の出して', { ticket, noticeAt: now, comments: [atNight('出して')] }, 'go'],
+  ['赤でも持ち主の出して', { ticket: { ...risk, night: true }, comments: [atNight('出して')] }, 'go'],
+  ['だれも書かない', {}, 'no'],
+  ['AI 用アカウントの出して', { comments: [atNight('出して', aiId)] }, 'no'],
+  ['昼に立てた札に AI 用アカウントの出して', { ticket, noticeAt: now, comments: [atNight('出して', aiId)] }, 'later'],
+  ['出す係自身の出して', { comments: [atNight('出して', botId)] }, 'no'],
+  ['持ち主の出してと止めて', { comments: [atNight('出して'), atNight('止めて')] }, 'no'],
+  ['持ち主の止めてと AI 用アカウントの出して', { comments: [atNight('止めて'), atNight('出して', aiId)] }, 'no'],
+  ['全部停止の札があるときの出して', { stopIssues: [{}], comments: [atNight('出して')] }, 'no'],
+]) test('夜の公開判定 ' + name, () => {
+  assert.ok(!isOpen(midnight, cfg));
+  assert.notEqual(aiId, cfg.owner.id);
+  assert.equal(decideRelease({ ...sleeping, ...change }).action, action);
+});
 test('朝の知らせは最初のものだけ', () => {
   const night = { ...ticket, night: true };
   const list = [comment(morningMarker), comment(morningMarker, botId, now - 1)];
