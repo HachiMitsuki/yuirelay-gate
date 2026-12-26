@@ -14,7 +14,10 @@ jobs:
   owner:
     name: 言葉を読む
     # 公開のリポジトリなので、だれでも書き込める。持ち主の番号（名前と違って変えられない）だけを通す。
-    if: github.event.sender.id == 90622998
+    # 止まりの札が閉じたときだけは、だれの名前でも通す（「再開」が無ければ開け直すだけ）。
+    if: >-
+      github.event.sender.id == 90622998
+      || (github.event.action == 'closed' && contains(github.event.issue.labels.*.name, '全部停止'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:

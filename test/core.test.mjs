@@ -105,7 +105,7 @@ test('札の表示と改変防止', () => {
   assert.deepEqual(night.assignees, []);
   assert.ok(!night.body.includes('@'));
 });
-const comment = (body, id = cfg.owner.id, time = now) => ({ body, user: { id }, created_at: new Date(time).toISOString() });
+const comment = (body, id = cfg.owner.id, time = now) => ({ body, user: { id }, created_at: new Date(time).toISOString(), direct: true });
 const normal = { cfg, issue, ticket, comments: [], stopIssues: [], liveHead: base, now: at('19:45'), noticeAt: now };
 const risk = { ...ticket, red: ['db-change'] };
 for (const [name, change, action] of [
@@ -119,6 +119,10 @@ for (const [name, change, action] of [
   ['待ち時間の前', { now: now + 1799999 }, 'no'],
   ['夜', { now: at('01:00') + 86400000 }, 'later'],
   ['持ち主の出して', { ticket: risk, comments: [comment('出して')], now, noticeAt: null }, 'go'],
+  ['メールから書いた出して', { ticket: risk, comments: [{ ...comment('出して'), direct: false }] }, 'no'],
+  ['印の無い出して', { comments: [{ ...comment('出して'), direct: undefined }] }, 'no'],
+  ['メールから書いた止めて', { comments: [{ ...comment('止めて'), direct: false }] }, 'no'],
+  ['メールから書いた、合図でない言葉', { comments: [{ ...comment('了解'), direct: false }] }, 'go'],
   ['別人の出して', { ticket: risk, comments: [comment('出して', 9)] }, 'no'],
   ['別人の止めて', { comments: [comment('止めて', 9)] }, 'go'],
   ['過去・匿名', { comments: [comment('止めて', cfg.owner.id, now - 1), { body: '止めて' }] }, 'go'],

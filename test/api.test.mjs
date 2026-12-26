@@ -117,21 +117,29 @@ for (const red of [[], ['db-change']]) test('夜の札と朝の知らせ ' + (re
 test('持ち主だけが出す係の札を操作できる', async () => {
   const deps = fake();
   const issue = { ...renderTicket({ kind: 'next', sha, base, request: 1, result, cfg, now: dawn }), user: bot, state: 'open', number: 2 };
-  const payload = { issue, sender: cfg.owner, action: 'created', comment: { user: cfg.owner, body: '出して' } };
+  const payload = { issue, sender: cfg.owner, action: 'created', comment: { id: 5, user: cfg.owner, body: '出して' } };
+  // 印の付いた自分のコメントが見つからない・読めないときは、理由を返すだけで何も動かさない。
+  for (const comments of [() => [], () => [{ id: 5, direct: false }], () => [{ id: 5 }], () => [{ id: 6, direct: true }], () => { throw Error(); }]) {
+    deps.api.comments = comments;
+    await owner({ ...deps, payload });
+    assert.match(deps.calls.pop()[2], /数えませんでした/);
+    assert.deepEqual(deps.calls, []);
+  }
+  deps.api.comments = () => [{ id: 5, direct: true }];
   for (const changes of [{ sender: { id: 1 } }, { issue: { ...issue, pull_request: {} } }, { issue: { ...issue, user: cfg.owner } }]) {
     await owner({ ...deps, payload: { ...payload, ...changes } });
   }
   assert.deepEqual(deps.calls, []);
   await owner({ ...deps, payload });
   assert.deepEqual(deps.calls.pop(), ['dispatch', 2, 'now']);
-  await owner({ ...deps, payload: { ...payload, comment: { user: cfg.owner, body: '戻して' } } });
+  await owner({ ...deps, payload: { ...payload, comment: { ...payload.comment, body: '戻して' } } });
   assert.match(deps.calls.pop()[2], /この札からは戻せません/);
   assert.deepEqual(deps.calls, []);
   await owner({ ...deps, payload: { ...payload, action: 'closed' } });
   assert.deepEqual(deps.calls[0][1].labels, ['全部停止']);
   const stop = { ...deps.calls[0][1], user: bot, number: 3 };
   deps.api.issues = () => [stop];
-  await owner({ ...deps, payload: { ...payload, issue: stop, comment: { user: cfg.owner, body: '再開' } } });
+  await owner({ ...deps, payload: { ...payload, issue: stop, comment: { ...payload.comment, body: '再開' } } });
   assert.deepEqual(deps.calls.at(-1), ['comment', 3, '再開しました。']);
 });
 
@@ -146,6 +154,34 @@ test('GitHub の一覧は2ページ目まで読み、エラーは投げる', asy
   await assert.rejects(api.issues('全部停止'));
   env.GITHUB_REPOSITORY = 'other';
   await assert.rejects(api.comment(2, 'message'));
+});
+
+test('持ち主のコメントだけ、その場で書いた物かの印を付ける', async () => {
+  const env = { GITHUB_REPOSITORY: cfg.gateRepo, GITHUB_TOKEN: 'fixture' };
+  const row = (id, more = {}) => ({ id, node_id: 'N' + id, user: cfg.owner, performed_via_github_app: null, ...more });
+  const plain = { createdViaEmail: false, lastEditedAt: null };
+  const read = (rows, marks, asked = []) => github({ cfg, env, fetch: async (url, options) => {
+    if (!url.endsWith('/graphql')) return Response.json(rows);
+    const { query, variables } = JSON.parse(options.body);
+    assert.equal(options.method, 'POST');
+    assert.ok(query.startsWith('query('));
+    asked.push(variables.ids);
+    return typeof marks === 'function' ? marks() : Response.json({ data: { nodes: variables.ids.map((id, i) => marks[i] && { id, ...marks[i] }) } });
+  } }).comments(1);
+  const asked = [];
+  const rows = await read([row(1), row(2), row(3), row(4, { performed_via_github_app: { slug: 'x' } }), row(5, { performed_via_github_app: undefined }), { id: 6, user: { id: 9 } }],
+    [plain, { ...plain, createdViaEmail: true }, { ...plain, lastEditedAt: '2026-12-26T00:00:00Z' }, plain, plain], asked);
+  assert.deepEqual(rows.map(c => c.direct), [true, false, false, false, false, undefined]);
+  assert.deepEqual(asked, [['N1', 'N2', 'N3', 'N4', 'N5']]);
+  // 持ち主のコメントが無ければ聞かない。
+  await read([{ id: 6, user: { id: 9 } }], () => assert.fail());
+  // 印が 1 つでも読めなければ、一覧ごと失敗にする。
+  for (const marks of [[null], [{}], [{ ...plain, createdViaEmail: undefined }], [{ ...plain, createdViaEmail: 'false' }], [{ createdViaEmail: false }],
+    [{ ...plain, id: 'other' }], () => new Response('', { status: 502 }), () => Response.json({ data: null, errors: [{}] }),
+    () => Response.json({ data: { nodes: [{ id: 'N1', ...plain }] }, errors: [{}] }), () => Response.json({ data: { nodes: [] } })]) {
+    await assert.rejects(read([row(1)], marks));
+  }
+  await assert.rejects(read([row(1, { node_id: undefined })], [plain]));
 });
 
 function verifyDeps() {
