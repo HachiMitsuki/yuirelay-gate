@@ -1,0 +1,38 @@
+# 出す係の鍵の「公開側」（見せてよい側）だけを表示する。秘密の側は GitHub の外に出さない。
+# 使うのは鍵を登録し直す 1 回だけ。済んだら、このファイルは消す。
+# 動くのは 2 つのときだけ: このファイルが main に入ったとき／持ち主が Actions の画面で押したとき。
+# PR では動かない。写し（fork）では、下の if で止まり、秘密の値も渡らない。
+name: 鍵の公開側を出す
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/public-half.yml']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  show:
+    name: 公開側だけを書く
+    if: github.repository == 'HachiMitsuki/yuirelay-gate' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    steps:
+      - name: 2 行を出す
+        env:
+          LIVE_KEY: ${{ secrets.LIVE_KEY }}
+          PUBLIC_KEY: ${{ secrets.PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          for name in LIVE_KEY PUBLIC_KEY; do
+            printenv "$name" > "$d/$name"
+            half=$(ssh-keygen -y -f "$d/$name" | cut -d' ' -f1,2)
+            [[ "$half" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]]
+            echo "$name の公開側: $half"
+            printf '### %s の公開側\n\n```\n%s\n```\n\n' "$name" "$half" >> "$GITHUB_STEP_SUMMARY"
+          done
