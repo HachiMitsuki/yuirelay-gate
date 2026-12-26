@@ -111,11 +111,13 @@ async function setup(t, db = false, start = day) {
     issues.push(issue);
     return issue;
   }
-  function comment(id, body, user = bot) { comments.push({ id, user, body, created_at: date() }); }
+  function comment(issue, body, user = bot, direct = true) {
+    comments.push({ id: comments.length + 1, issue, user, body, direct, created_at: date() });
+  }
   const api = {
     issue: id => structuredClone(issues[id - 1]),
     issues: (label, state = 'open') => issues.filter(i => hasLabel(i, label) && (state === 'all' || i.state === state)),
-    comments: id => comments.filter(c => c.id === id),
+    comments: id => comments.filter(c => c.issue === id),
     edit: (id, data) => Object.assign(issues[id - 1], data),
     lock: id => { issues[id - 1].locked = true; },
     comment, create, published: sha => sha === r.sha,
@@ -197,6 +199,40 @@ test('夜の札は 30 分たっても出ず、AI 用アカウントの「出し�
   for (const repo of [pub, live]) assert.equal(repo.resolve(next), sha);
   assert.ok(hasLabel(ticket, '公開済み'));
 });
+for (const [name, direct] of [['メールの返信', false], ['印の読めない', undefined]]) {
+  test(name + '「出して」「再開」「戻して」は、持ち主の名前でも効かない。「止めて」は効く', async t => {
+    const { deps, api, ticket, base, sha, live, actions, pushes } = await setup(t, true);
+    const say = async (issue, body, mark) => {
+      api.comment(issue.number, body, cfg.owner);
+      const comment = api.comments(issue.number).at(-1);
+      comment.direct = mark;
+      await owner({ ...deps, payload: { sender: cfg.owner, issue, action: 'created', comment: { ...comment, direct: undefined } } });
+      return api.comments(issue.number).at(-1).body;
+    };
+    // 「出して」を待つ札（表を変える候補）は、30 分たっても、数えない「出して」があっても出ない。
+    assert.match(await say(ticket, '出して', direct), /数えませんでした/);
+    await release(deps);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(pushes, []);
+    assert.equal(live.resolve(next), base);
+    // 止めるのはどこからでも効き、数えない「再開」では解けない。
+    await say(ticket, '止めて', direct);
+    const [stop] = api.issues('全部停止');
+    assert.match(await say(stop, '再開', direct), /数えませんでした/);
+    assert.equal(stop.state, 'open');
+    await say(stop, '再開', true);
+    assert.equal(stop.state, 'closed');
+    // もう出ている版も、数えない「戻して」では戻らない。
+    live.git(['update-ref', next, sha, base]);
+    ticket.labels = ['公開の札', '公開済み'];
+    assert.match(await say(ticket, '戻して', direct), /数えませんでした/);
+    await back(deps);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(pushes, []);
+    assert.equal(live.resolve(next), sha);
+    assert.equal(api.issues('全部停止').length, 0);
+  });
+}
 test('夜も、持ち主が「止めて」と書けば「出して」があっても出ない', async t => {
   const { deps, api, ticket, base, live, pushes } = await setup(t, false, night);
   api.comment(ticket.number, '出して', cfg.owner);

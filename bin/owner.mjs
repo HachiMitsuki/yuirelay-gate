@@ -2,6 +2,15 @@ import { direct, event, number, stopAll, currentForBack } from '../lib/github.mj
 import { ownerWord } from '../lib/words.mjs';
 import { botId, hasLabel, parseTicket } from '../lib/ticket.mjs';
 
+// 届いた知らせには印が付いていないので、コメントを読み直して確かめる。読めないときも「数えない」。
+async function isDirect(api, id, commentId) {
+  try {
+    return (await api.comments(id)).some(c => c.id === commentId && c.direct === true);
+  } catch {
+    return false;
+  }
+}
+
 export async function main({ api, cfg, env, payload = event(env) }) {
   const { sender, issue, action, comment } = payload;
   if (sender?.id !== cfg.owner.id || issue?.pull_request || issue?.user?.id !== botId) return;
@@ -15,6 +24,9 @@ export async function main({ api, cfg, env, payload = event(env) }) {
     word = stop ? 'resume' : 'stop';
   } else if (action === 'created' && comment?.user?.id === cfg.owner.id) {
     word = ownerWord(comment.body);
+    if (word && word !== 'stop' && !await isDirect(api, id, comment.id)) {
+      return api.comment(id, 'この言葉は数えませんでした。「出して」「再開」「戻して」は、GitHub のアプリかブラウザで、新しいコメントとして書いてください（メールの返信と、あとから直したコメントは数えません）。');
+    }
   } else return;
   switch (word) {
     case 'stop':
