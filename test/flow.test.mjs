@@ -252,6 +252,14 @@ test('止まりの札は、閉じただけでは再開しない。「再開」�
     assert.equal(stop.state, 'open');
     assert.match(api.comments(stop.number).at(-1).body, /閉じただけでは再開しません/);
   }
+  // ほかの名前で閉じたことになっていても、開け直す。ほかの名前の言葉は、何も動かさない。
+  stop.state = 'closed';
+  await owner({ ...deps, payload: { sender: { id: 1 }, issue: stop, action: 'closed' } });
+  assert.equal(stop.state, 'open');
+  const count = api.comments(stop.number).length;
+  await owner({ ...deps, payload: { sender: { id: 1 }, issue: stop, action: 'created', comment: { ...write(stop, '再開', true) } } });
+  assert.equal(stop.state, 'open');
+  assert.equal(api.comments(stop.number).length, count + 1);
 });
 test('「再開」と書くのと同時に閉じた札は、どちらの知らせが先でも開け直さない', async t => {
   for (const order of [['created', 'closed'], ['closed', 'created']]) {

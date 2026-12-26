@@ -23,8 +23,10 @@ async function hasResume(api, issue, cfg) {
 
 export async function main({ api, cfg, env, payload = event(env) }) {
   const { sender, issue, action, comment } = payload;
-  if (sender?.id !== cfg.owner.id || issue?.pull_request || issue?.user?.id !== botId) return;
+  if (issue?.pull_request || issue?.user?.id !== botId) return;
   const stop = hasLabel(issue, '全部停止');
+  // 止まりの札が閉じたときだけは、だれの名前でも見る（開け直すだけなので）。
+  if (sender?.id !== cfg.owner.id && !(stop && action === 'closed')) return;
   if (!stop && !hasLabel(issue, '公開の札')) return;
   const id = number(issue.number);
   const waiting = hasLabel(issue, '公開待ち');
@@ -41,7 +43,7 @@ export async function main({ api, cfg, env, payload = event(env) }) {
   } else if (action === 'created' && comment?.user?.id === cfg.owner.id) {
     word = ownerWord(comment.body);
     if (word && word !== 'stop' && !await isDirect(api, id, comment.id)) {
-      return api.comment(id, 'この言葉は数えませんでした。「出して」「再開」「戻して」は、GitHub のアプリかブラウザで、新しいコメントとして書いてください（メールの返信と、あとから直したコメントは数えません）。');
+      return api.comment(id, 'この言葉は数えませんでした（メールの返信・あとから直したコメント・GitHub の不調で確かめられなかった、のどれかです）。「出して」「再開」「戻して」は、GitHub のアプリかブラウザで、新しいコメントとして書いてください。');
     }
   } else return;
   switch (word) {
